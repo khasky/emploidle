@@ -717,6 +717,8 @@ fn visit_desktop(
     guard.wait(Duration::from_millis(rng.random_range(1_000..=4_000)))
 }
 
+const MAX_FAILURES: u32 = 3;
+
 pub fn spawn_worker(controller: Arc<Controller>, app: Notifier) {
     thread::spawn(move || {
         let mut rng = rand::rng();
@@ -725,6 +727,8 @@ pub fn spawn_worker(controller: Arc<Controller>, app: Notifier) {
         let mut tab_rotations: HashMap<u64, Vec<Vec<i32>>> = HashMap::new();
         // The current stop and when it ends; None until the first one after Start.
         let mut visit: Option<(Stop, Instant)> = None;
+        // Failed actions in a row; a stop ends only after several of them.
+        let mut failures = 0;
         loop {
             controller.refresh_tray(&app);
             if !controller.running.load(Ordering::SeqCst) {
@@ -732,6 +736,7 @@ pub fn spawn_worker(controller: Arc<Controller>, app: Notifier) {
                 window_rotation.clear();
                 tab_rotations.clear();
                 visit = None;
+                failures = 0;
                 thread::sleep(Duration::from_millis(120));
                 continue;
             }
@@ -790,6 +795,11 @@ pub fn spawn_worker(controller: Arc<Controller>, app: Notifier) {
                     }
                 }
                 let available: Vec<_> = targets.iter().map(|(source, _)| source.id).collect();
+                let browsers: Vec<_> = targets
+                    .iter()
+                    .filter(|(source, _)| SourceKind::is_browser(&source.application))
+                    .map(|(source, _)| source.id)
+                    .collect();
                 tab_rotations.retain(|id, _| discovered.contains(id));
                 let finished = visit.is_none_or(|(stop, until)| {
                     Instant::now() >= until
@@ -805,6 +815,7 @@ pub fn spawn_worker(controller: Arc<Controller>, app: Notifier) {
                         Some((stop, _)) => activity_plan::next_stop(
                             &mut window_rotation,
                             &available,
+                            &browsers,
                             Some(stop),
                             desktop::DESKTOP_VISITS,
                             &mut rng,
@@ -828,6 +839,7 @@ pub fn spawn_worker(controller: Arc<Controller>, app: Notifier) {
                         length.as_secs() / 60
                     ));
                     visit = Some((next, Instant::now() + length));
+                    failures = 0;
                 }
                 let Some((Stop::Window(source_window), _)) = visit else {
                     let guard = Guard {
@@ -957,12 +969,15 @@ pub fn spawn_worker(controller: Arc<Controller>, app: Notifier) {
             }))
             .unwrap_or_else(|_| Err(StepError::Failed("Internal error, see the log".into())));
             match result {
-                Ok(()) => {}
+                Ok(()) => failures = 0,
                 Err(StepError::Interrupted) => {}
                 Err(StepError::Failed(error)) => {
-                    // A stop where actions fail moves on instead of idling until it ends.
-                    if let Some((_, until)) = &mut visit {
-                        *until = Instant::now();
+                    // A stop where actions keep failing moves on instead of idling until it ends.
+                    failures += 1;
+                    if failures >= MAX_FAILURES {
+                        if let Some((_, until)) = &mut visit {
+                            *until = Instant::now();
+                        }
                     }
                     let message = format!("Skipping unavailable action: {error}");
                     logfile::write(&message);
