@@ -2,6 +2,13 @@
 
 All notable changes are documented here. The format follows [Conventional Commits](https://www.conventionalcommits.org/) and the version scheme is [Semantic Versioning](https://semver.org/).
 
+## [1.3.0](https://github.com/khasky/emploidle/compare/v1.2.0...v1.3.0) (2026-12-05)
+
+
+### Features
+
+* **activity:** stay in each window for minutes and visit the desktop ([a38069b](https://github.com/khasky/emploidle/commit/a38069b0aa27faff14134f87d7e2733b118eee02))
+
 ## [1.2.0](https://github.com/khasky/emploidle/compare/v1.1.0...v1.2.0) (2026-12-05)
 
 
