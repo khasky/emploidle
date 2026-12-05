@@ -1,9 +1,11 @@
 use std::collections::HashMap;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::logfile;
 use crate::notifier::Notifier;
 use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
 use rand::Rng;
@@ -57,6 +59,7 @@ impl Controller {
     }
 
     pub fn stop(&self, app: &Notifier) {
+        logfile::write("Activity stopped");
         let _intent = self.intent_lock.lock().unwrap();
         self.stopped_by_user.store(true, Ordering::SeqCst);
         self.intent_epoch.fetch_add(1, Ordering::SeqCst);
@@ -92,19 +95,6 @@ impl Controller {
             self.intent_epoch.load(Ordering::SeqCst),
             self.scheduler.lock().unwrap().tick(clock),
         )
-    }
-
-    fn fail_current(&self, app: &Notifier, epoch: u64, error: &str) {
-        let _intent = self.intent_lock.lock().unwrap();
-        if !self.session_valid(epoch) {
-            return;
-        }
-        self.intent_epoch.fetch_add(1, Ordering::SeqCst);
-        if let Ok(clock) = LocalClock::now() {
-            self.scheduler.lock().unwrap().manual_stop(clock);
-        }
-        self.stop_activity(app);
-        self.report(app, error);
     }
 
     fn stop_activity(&self, app: &Notifier) {
@@ -180,6 +170,7 @@ impl Controller {
     }
 
     pub fn start(self: &Arc<Self>, app: &Notifier) -> Result<(), String> {
+        logfile::write("Activity started");
         let _intent = self.intent_lock.lock().unwrap();
         self.intent_epoch.fetch_add(1, Ordering::SeqCst);
         let clock = LocalClock::now()?;
@@ -207,7 +198,10 @@ impl Controller {
         let stop_app = app.clone();
         desktop::start_monitor(
             Arc::new(move || input_controller.user_input()),
-            Arc::new(move || stop_controller.stop(&stop_app)),
+            Arc::new(move || {
+                logfile::write("Stop requested by Ctrl+Alt+Esc or the input monitor ending");
+                stop_controller.stop(&stop_app)
+            }),
         )?;
         self.user_input();
         self.input_paused.store(false, Ordering::SeqCst);
@@ -243,6 +237,18 @@ enum StepError {
 }
 
 type StepResult = Result<(), StepError>;
+
+/// Desktop helpers report user input or a focus change as an error; that is an interruption.
+fn restoration_error(error: String) -> StepError {
+    if error.contains("preserving the current view")
+        || error.contains("interrupted by input")
+        || error.contains("no longer active")
+    {
+        StepError::Interrupted
+    } else {
+        StepError::RestorationFailed(error)
+    }
+}
 
 struct Guard<'a> {
     controller: &'a Controller,
@@ -398,16 +404,10 @@ fn external_action(
                 matches!(action, Action::HorizontalScroll(_)),
                 amount,
             )
-            .map_err(StepError::RestorationFailed)?;
+            .map_err(restoration_error)?;
             let reading = guard.wait(Duration::from_millis(rng.random_range(2_000..=6_000)));
-            let restored =
-                desktop::restore_scroll(source.id, source.process_id, receipt).map_err(|error| {
-                    if error.contains("preserving the current view") {
-                        StepError::Interrupted
-                    } else {
-                        StepError::RestorationFailed(error)
-                    }
-                });
+            let restored = desktop::restore_scroll(source.id, source.process_id, receipt)
+                .map_err(restoration_error);
             return restored.and(reading);
         }
     }
@@ -451,7 +451,7 @@ fn review_editor(
         action + 3 * rng.random_range(0..100_000),
         exclude_files,
     )
-    .map_err(StepError::RestorationFailed)?
+    .map_err(restoration_error)?
     else {
         return Ok(None);
     };
@@ -486,7 +486,7 @@ fn review_editor(
             }
             guard.input(|| e.button(Button::Middle, Direction::Click))?;
             session = desktop::capture_editor_review(source.id, source.process_id, session.clone())
-                .map_err(StepError::RestorationFailed)?;
+                .map_err(restoration_error)?;
             guard.check()?;
             let viewport = desktop::editor_viewport(source.id, source.process_id, session.clone())
                 .map_err(StepError::Failed)?;
@@ -528,7 +528,7 @@ fn review_editor(
     let interrupted = !guard.controller.session_valid(guard.epoch);
     let restored =
         desktop::restore_editor_review(source.id, source.process_id, session, interrupted)
-            .map_err(StepError::RestorationFailed);
+            .map_err(restoration_error);
     restored.and(result).map(|()| reviewed_file)
 }
 
@@ -546,11 +546,11 @@ fn review_editor_sequence(
     guard.check()?;
     guard.controller.report(app, "VS Code: reviewing Explorer");
     let explorer = desktop::begin_editor_review(source.id, source.process_id, 1, &[])
-        .map_err(StepError::RestorationFailed)?;
+        .map_err(restoration_error)?;
     let result = (|| {
         guard.wait(Duration::from_millis(rng.random_range(450..=850)))?;
         desktop::review_tree(source.id, source.process_id, rng.random())
-            .map_err(StepError::RestorationFailed)?;
+            .map_err(restoration_error)?;
         let mut reviewed = Vec::new();
         for _ in 0..rng.random_range(2..=4) {
             guard.check()?;
@@ -577,7 +577,7 @@ fn review_editor_sequence(
             session,
             !guard.controller.session_valid(guard.epoch),
         )
-        .map_err(StepError::RestorationFailed)
+        .map_err(restoration_error)
     } else {
         Ok(())
     };
@@ -619,8 +619,8 @@ fn review_browser(
         links[rng.random_range(0..links.len())].clone()
     };
     guard.check()?;
-    let session = desktop::open_browser_tab(source.id, source.process_id)
-        .map_err(StepError::RestorationFailed)?;
+    let session =
+        desktop::open_browser_tab(source.id, source.process_id).map_err(restoration_error)?;
     let result = (|| {
         guard.wait(Duration::from_millis(150))?;
         let focused =
@@ -645,7 +645,7 @@ fn review_browser(
         Ok(())
     })();
     let restored = desktop::close_browser_tab(source.id, source.process_id, session)
-        .map_err(StepError::RestorationFailed);
+        .map_err(restoration_error);
     restored.and(result)
 }
 
@@ -681,7 +681,8 @@ pub fn spawn_worker(controller: Arc<Controller>, app: Notifier) {
                 continue;
             }
             let epoch = controller.input_epoch.load(Ordering::SeqCst);
-            let result = (|| -> StepResult {
+            // A panic is logged by the hook; the worker skips the action and keeps running.
+            let result = panic::catch_unwind(AssertUnwindSafe(|| -> StepResult {
                 if enigo.is_none() {
                     enigo = Some(
                         Enigo::new(&Settings {
@@ -689,10 +690,7 @@ pub fn spawn_worker(controller: Arc<Controller>, app: Notifier) {
                             event_source_user_data: Some(desktop::INPUT_MARKER as i64),
                             ..Settings::default()
                         })
-                        .map_err(|error| {
-                            controller.fail_current(&app, epoch, &error.to_string());
-                            StepError::Interrupted
-                        })?,
+                        .map_err(|error| StepError::Failed(error.to_string()))?,
                     );
                 }
                 let foreground = desktop::foreground_window();
@@ -798,13 +796,7 @@ pub fn spawn_worker(controller: Arc<Controller>, app: Notifier) {
                         select_text,
                         || guard.check().is_err(),
                     )
-                    .map_err(|error| {
-                        if error.contains("preserving the current view") {
-                            StepError::Interrupted
-                        } else {
-                            StepError::RestorationFailed(error)
-                        }
-                    })?;
+                    .map_err(restoration_error)?;
                     guard.check()?;
                     return Ok(());
                 }
@@ -850,20 +842,23 @@ pub fn spawn_worker(controller: Arc<Controller>, app: Notifier) {
                     guard.wait(Duration::from_millis(pause).min(remaining))?;
                 }
                 Ok(())
-            })();
+            }))
+            .unwrap_or_else(|_| Err(StepError::Failed("Internal error, see the log".into())));
             match result {
                 Ok(()) => {}
                 Err(StepError::Interrupted) => {}
                 Err(StepError::Failed(error)) => {
-                    controller.report(&app, &format!("Skipping unavailable action: {error}"));
+                    let message = format!("Skipping unavailable action: {error}");
+                    logfile::write(&message);
+                    controller.report(&app, &message);
                     thread::sleep(Duration::from_millis(500));
                 }
                 Err(StepError::RestorationFailed(error)) => {
-                    controller.stop(&app);
-                    controller.report(
-                        &app,
-                        &format!("Could not restore the original view: {error}"),
-                    );
+                    let message =
+                        format!("Could not restore the original view, continuing: {error}");
+                    logfile::write(&message);
+                    controller.report(&app, &message);
+                    thread::sleep(Duration::from_secs(2));
                 }
             }
         }
@@ -936,6 +931,24 @@ mod tests {
         controller.update_schedule(Schedule::default());
         assert_ne!(controller.intent_epoch.load(Ordering::SeqCst), intent);
         assert_eq!(controller.schedule_decision(clock).1, None);
+    }
+
+    #[test]
+    fn input_reported_by_desktop_helpers_is_an_interruption_not_a_failure() {
+        for error in [
+            "The action was interrupted by input",
+            "The target window is no longer active",
+            "Input changed during restoration; preserving the current view",
+        ] {
+            assert!(matches!(
+                restoration_error(error.into()),
+                StepError::Interrupted
+            ));
+        }
+        assert!(matches!(
+            restoration_error("The tab could not be closed".into()),
+            StepError::RestorationFailed(_)
+        ));
     }
 
     #[test]

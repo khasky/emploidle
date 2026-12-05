@@ -2,6 +2,7 @@ mod activity;
 mod activity_plan;
 mod autostart;
 mod desktop;
+mod logfile;
 mod notifier;
 mod preferences;
 mod process_name;
@@ -96,10 +97,12 @@ pub fn run() {
     };
     let background = std::env::args_os().any(|argument| argument == "--background");
 
-    let path = dirs::config_dir()
+    let directory = dirs::config_dir()
         .unwrap_or_default()
-        .join("com.khasky.emploidle")
-        .join("settings.json");
+        .join("com.khasky.emploidle");
+    logfile::init(directory.join("emploidle.log"));
+    logfile::write("Emploidle started");
+    let path = directory.join("settings.json");
     let (settings, load_error) = match Settings::load(&path) {
         Ok(settings) => (settings, None),
         Err(error) => (Settings::default(), Some(error)),
@@ -113,6 +116,7 @@ pub fn run() {
         .update(settings.preferences.schedule.clone());
     let (notifier, events) = Notifier::new();
     if let Some(error) = load_error {
+        logfile::write(&error);
         controller.report(&notifier, &error);
     }
     activity::spawn_worker(controller.clone(), notifier.clone());
@@ -131,19 +135,27 @@ pub fn run() {
 
 fn spawn_scheduler(controller: Arc<Controller>, app: Notifier) {
     std::thread::spawn(move || loop {
-        if let Ok(clock) = LocalClock::now() {
-            let (intent, decision) = controller.schedule_decision(clock);
-            match decision {
-                Some(Decision::Start) if !controller.running.load(Ordering::SeqCst) => {
-                    let result = controller.start_scheduled(&app, intent);
-                    if let Err(error) = result {
-                        controller.fail_scheduled(&app, intent, &error);
+        // A panic is logged by the hook; the schedule keeps ticking.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if let Ok(clock) = LocalClock::now() {
+                let (intent, decision) = controller.schedule_decision(clock);
+                match decision {
+                    Some(Decision::Start) if !controller.running.load(Ordering::SeqCst) => {
+                        logfile::write("Schedule: starting activity");
+                        let result = controller.start_scheduled(&app, intent);
+                        if let Err(error) = result {
+                            logfile::write(&format!("Schedule: start failed: {error}"));
+                            controller.fail_scheduled(&app, intent, &error);
+                        }
                     }
+                    Some(Decision::Stop) => {
+                        logfile::write("Schedule: finishing activity");
+                        controller.stop_for_schedule(&app, intent);
+                    }
+                    _ => {}
                 }
-                Some(Decision::Stop) => controller.stop_for_schedule(&app, intent),
-                _ => {}
             }
-        }
+        }));
         std::thread::sleep(std::time::Duration::from_millis(500));
     });
 }
