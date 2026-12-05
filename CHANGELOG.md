@@ -2,6 +2,18 @@
 
 All notable changes are documented here. The format follows [Conventional Commits](https://www.conventionalcommits.org/) and the version scheme is [Semantic Versioning](https://semver.org/).
 
+## [1.2.0](https://github.com/khasky/emploidle/compare/v1.1.0...v1.2.0) (2026-12-05)
+
+
+### Features
+
+* **ui:** make the resume delay after user input configurable ([a78f5f2](https://github.com/khasky/emploidle/commit/a78f5f22fd63472ebc378cc2b59c24bc60d511af))
+
+
+### Bug Fixes
+
+* **activity:** keep running after interruptions and internal errors ([517fd1c](https://github.com/khasky/emploidle/commit/517fd1c37dc58c1e5f4fef9af6fa52c56c2caae6))
+
 ## [1.1.0](https://github.com/khasky/emploidle/compare/v1.0.5...v1.1.0) (2026-11-10)
 
 
