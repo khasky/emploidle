@@ -25,7 +25,7 @@
 Activity that looks like real work, in apps you already use, and never in your way.
 
 - 🔀 **Varied activity** — windows and existing browser tabs rotate without immediate repeats. Browser reading and VS Code reviews run as complete scenarios; other windows get cursor routes through several different areas.
-- 🪟 **Automatic window discovery** — open applications become available on their own: no window lists, no permissions to configure, no practice documents.
+- 🔍 **Automatic window discovery** — open applications become available on their own: no window lists, no permissions to configure, no practice documents.
 - 🧠 **Application-aware actions on Windows** — read existing browser tabs with smooth scrolling and a faster return, briefly select and clear visible text, or review VS Code Extensions, Explorer, folders and project files, restoring the editor's state afterward.
 - ✋ **Steps aside for your input** — physical keyboard or mouse activity interrupts the current action. It resumes after a configurable idle delay (2 minutes by default), and a global shortcut stops it immediately.
 - 🛡️ **Keeps running** — an interrupted action or a view that cannot be restored is skipped, and activity carries on. Every stop and error goes to a log file you can read later.
