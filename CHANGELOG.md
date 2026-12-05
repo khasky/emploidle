@@ -2,6 +2,13 @@
 
 All notable changes are documented here. The format follows [Conventional Commits](https://www.conventionalcommits.org/) and the version scheme is [Semantic Versioning](https://semver.org/).
 
+## [1.3.1](https://github.com/khasky/emploidle/compare/v1.3.0...v1.3.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **activity:** keep browser stops through isolated failures and favor the browser ([bb97774](https://github.com/khasky/emploidle/commit/bb9777473239a29d0a95fe925184e76b22eaf5da))
+
 ## [1.3.0](https://github.com/khasky/emploidle/compare/v1.2.0...v1.3.0) (2026-12-05)
 
 
