@@ -15,14 +15,13 @@ use crate::desktop::{self, Bounds};
 use crate::schedule::{Decision, LocalClock, Schedule, Scheduler};
 use crate::source_context::SourceKind;
 
-const USER_PAUSE: Duration = Duration::from_secs(8);
-
 pub struct Controller {
     pub running: AtomicBool,
     status: Mutex<String>,
     input_epoch: AtomicU64,
     last_input: Mutex<Instant>,
     input_paused: AtomicBool,
+    resume_after: AtomicU64,
     stopped_by_user: AtomicBool,
     pub main_visible: AtomicBool,
     pub scheduler: Mutex<Scheduler>,
@@ -38,12 +37,21 @@ impl Controller {
             input_epoch: AtomicU64::new(0),
             last_input: Mutex::new(Instant::now()),
             input_paused: AtomicBool::new(false),
+            resume_after: AtomicU64::new(crate::preferences::RESUME_AFTER_DEFAULT.into()),
             stopped_by_user: AtomicBool::new(false),
             main_visible: AtomicBool::new(false),
             scheduler: Mutex::new(Scheduler::new(Schedule::default())),
             intent_epoch: AtomicU64::new(0),
             intent_lock: Mutex::new(()),
         }
+    }
+
+    pub fn set_resume_after(&self, seconds: u32) {
+        self.resume_after.store(seconds.into(), Ordering::SeqCst);
+    }
+
+    fn user_pause(&self) -> Duration {
+        Duration::from_secs(self.resume_after.load(Ordering::SeqCst))
     }
 
     pub fn status(&self) -> String {
@@ -122,7 +130,7 @@ impl Controller {
         }
         if self.main_visible.load(Ordering::SeqCst)
             || (self.input_paused.load(Ordering::SeqCst)
-                && self.last_input.lock().unwrap().elapsed() < USER_PAUSE)
+                && self.last_input.lock().unwrap().elapsed() < self.user_pause())
         {
             Status::Paused
         } else {
@@ -672,10 +680,14 @@ pub fn spawn_worker(controller: Arc<Controller>, app: Notifier) {
             if desktop::pointer_button_down() {
                 controller.user_input();
             }
-            if controller.last_input.lock().unwrap().elapsed() < USER_PAUSE {
+            let pause = controller.user_pause();
+            if controller.last_input.lock().unwrap().elapsed() < pause {
                 controller.report(
                     &app,
-                    "Paused for your input; resumes after 8 seconds of inactivity.",
+                    &format!(
+                        "Paused for your input; resumes after {} seconds of inactivity.",
+                        pause.as_secs()
+                    ),
                 );
                 thread::sleep(Duration::from_millis(60));
                 continue;
@@ -879,7 +891,7 @@ mod tests {
         assert_eq!(controller.tray_status(), Status::Active);
         controller.user_input();
         assert_eq!(controller.tray_status(), Status::Paused);
-        *controller.last_input.lock().unwrap() = Instant::now() - USER_PAUSE;
+        *controller.last_input.lock().unwrap() = Instant::now() - controller.user_pause();
         assert_eq!(controller.tray_status(), Status::Active);
         controller.main_visible.store(true, Ordering::SeqCst);
         assert_eq!(controller.tray_status(), Status::Paused);

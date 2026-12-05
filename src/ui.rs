@@ -5,12 +5,13 @@ use std::sync::Arc;
 use chrono::{NaiveTime, Timelike};
 use futures::channel::mpsc::{unbounded, UnboundedReceiver};
 use futures::StreamExt;
-use gpui_kit::base::{HourCycle, TimeField, TimeFieldState, TimeSegment};
+use gpui_kit::base::input::InputState;
+use gpui_kit::base::{HourCycle, Input, TimeField, TimeFieldState, TimeSegment};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::notifier::UiEvent;
-use crate::preferences::{Preferences, Theme};
+use crate::preferences::{Preferences, Theme, RESUME_AFTER_MAX};
 use crate::schedule::Schedule;
 use crate::tray_status::{Command, Icons, Tray};
 use crate::updater::{self, Update};
@@ -479,6 +480,7 @@ pub struct MainView {
     error: String,
     start: Entity<TimeFieldState>,
     finish: Entity<TimeFieldState>,
+    resume_after: Entity<InputState>,
     days: [bool; 7],
     autostart: bool,
     theme: Theme,
@@ -496,6 +498,12 @@ impl MainView {
         let cycle = hour_cycle();
         let start = cx.new(|cx| TimeFieldState::new(window, cx).hour_cycle(cycle));
         let finish = cx.new(|cx| TimeFieldState::new(window, cx).hour_cycle(cycle));
+        let digits = RESUME_AFTER_MAX.to_string().len();
+        let resume_after = cx.new(|cx| {
+            InputState::new(window, cx).validate(move |text, _| {
+                text.len() <= digits && text.chars().all(|c| c.is_ascii_digit())
+            })
+        });
         let mut view = Self {
             active: state.controller.running.load(Ordering::SeqCst),
             pending: false,
@@ -503,6 +511,7 @@ impl MainView {
             error: String::new(),
             start,
             finish,
+            resume_after,
             days: [true; 7],
             autostart: false,
             theme: state.theme(),
@@ -538,6 +547,9 @@ impl MainView {
         });
         self.finish.update(cx, |field, cx| {
             field.set_time(parse_time(&schedule.finish), window, cx)
+        });
+        self.resume_after.update(cx, |input, cx| {
+            input.set_value(preferences.resume_after_seconds.to_string(), window, cx)
         });
         self.days = schedule.days;
         self.autostart = preferences.autostart;
@@ -578,8 +590,13 @@ impl MainView {
         if self.pending {
             return;
         }
-        self.pending = true;
         self.error.clear();
+        let Ok(resume_after_seconds) = self.resume_after.read(cx).value().parse() else {
+            self.error = "Enter the inactivity delay in seconds".into();
+            cx.notify();
+            return;
+        };
+        self.pending = true;
         cx.notify();
         let preferences = Preferences {
             schedule: Schedule {
@@ -588,6 +605,7 @@ impl MainView {
                 days: self.days,
             },
             autostart: self.autostart,
+            resume_after_seconds,
         };
         let state = self.state.clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -766,6 +784,28 @@ impl MainView {
             .when(focused, |input| input.child(focus_ring(palette, 6.)))
     }
 
+    fn resume_after_input(&self, palette: &Palette, window: &Window, cx: &App) -> Div {
+        let focused = self
+            .resume_after
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window);
+        div()
+            .relative()
+            .w(px(120.))
+            .h(px(44.))
+            .flex()
+            .items_center()
+            .px(px(8.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(palette.border)
+            .bg(palette.bg)
+            .text_color(palette.fg)
+            .child(div().flex_1().child(Input::new(&self.resume_after)))
+            .when(focused, |input| input.child(focus_ring(palette, 6.)))
+    }
+
     fn time_label(
         &self,
         label: &'static str,
@@ -886,6 +926,19 @@ impl MainView {
                             cx,
                         )),
                 )
+                .child(
+                    div()
+                        .mt(px(12.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child("Resume after inactivity (seconds)")
+                        .child(self.resume_after_input(palette, window, cx)),
+                )
+                .child(hint(
+                    palette,
+                    "Activity pauses on your input and resumes after this many idle seconds.",
+                ))
                 .child(
                     div()
                         .mt(px(12.))
@@ -1342,6 +1395,7 @@ mod screenshots {
                             days: [true, true, true, true, true, false, false],
                         },
                         autostart: false,
+                        resume_after_seconds: 120,
                     },
                     window,
                     cx,

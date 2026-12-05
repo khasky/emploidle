@@ -5,10 +5,42 @@ use serde::{Deserialize, Serialize};
 
 use crate::schedule::Schedule;
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub const RESUME_AFTER_DEFAULT: u32 = 120;
+pub const RESUME_AFTER_MAX: u32 = 99_999;
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Preferences {
     pub schedule: Schedule,
     pub autostart: bool,
+    /// Seconds without user input before activity resumes.
+    #[serde(default = "resume_after_default")]
+    pub resume_after_seconds: u32,
+}
+
+fn resume_after_default() -> u32 {
+    RESUME_AFTER_DEFAULT
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            schedule: Schedule::default(),
+            autostart: false,
+            resume_after_seconds: RESUME_AFTER_DEFAULT,
+        }
+    }
+}
+
+impl Preferences {
+    pub fn validate(&self) -> Result<(), String> {
+        self.schedule.validate()?;
+        if !(1..=RESUME_AFTER_MAX).contains(&self.resume_after_seconds) {
+            return Err(format!(
+                "Resume after inactivity must be 1–{RESUME_AFTER_MAX} seconds"
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -44,7 +76,7 @@ impl Settings {
         };
         let settings: Self =
             serde_json::from_slice(&bytes).map_err(|error| format!("Invalid settings: {error}"))?;
-        settings.preferences.schedule.validate()?;
+        settings.preferences.validate()?;
         Ok(settings)
     }
 
@@ -72,9 +104,23 @@ mod tests {
         assert_eq!(settings.preferences.schedule.finish, "18:00");
         assert_eq!(settings.preferences.schedule.days, [true; 7]);
         assert!(settings.preferences.autostart);
+        assert_eq!(
+            settings.preferences.resume_after_seconds,
+            RESUME_AFTER_DEFAULT
+        );
         let saved = serde_json::to_value(settings).unwrap();
         assert!(saved.get("targets").is_none());
         assert!(saved.get("practice").is_none());
+    }
+
+    #[test]
+    fn resume_after_defaults_to_two_minutes_and_rejects_out_of_range_values() {
+        assert_eq!(Settings::default().preferences.resume_after_seconds, 120);
+        let mut preferences = Preferences::default();
+        for (seconds, valid) in [(0, false), (1, true), (99_999, true), (100_000, false)] {
+            preferences.resume_after_seconds = seconds;
+            assert_eq!(preferences.validate().is_ok(), valid, "{seconds}");
+        }
     }
 
     #[test]

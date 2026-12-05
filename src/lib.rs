@@ -35,7 +35,7 @@ impl AppState {
     }
 
     fn update_preferences(&self, preferences: Preferences) -> Result<Preferences, String> {
-        preferences.schedule.validate()?;
+        preferences.validate()?;
         let mut stored = self.settings.stored.lock().unwrap();
         let previous_autostart = autostart::enabled()?;
         let executable = process_name::executable_path().map_err(|error| error.to_string())?;
@@ -57,6 +57,8 @@ impl AppState {
         *stored = updated;
         self.controller
             .update_schedule(preferences.schedule.clone());
+        self.controller
+            .set_resume_after(preferences.resume_after_seconds);
         Ok(preferences)
     }
 
@@ -114,6 +116,7 @@ pub fn run() {
         .lock()
         .unwrap()
         .update(settings.preferences.schedule.clone());
+    controller.set_resume_after(settings.preferences.resume_after_seconds);
     let (notifier, events) = Notifier::new();
     if let Some(error) = load_error {
         logfile::write(&error);
