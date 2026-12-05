@@ -213,6 +213,93 @@ pub fn focus_window(id: u64) -> Result<(), String> {
     }
     Ok(())
 }
+#[link(name = "user32")]
+extern "system" {
+    fn GetClassNameW(window: Handle, name: *mut u16, capacity: i32) -> i32;
+    fn GetParent(window: Handle) -> Handle;
+    fn WindowFromPoint(point: Point) -> Handle;
+    fn SystemParametersInfoW(action: u32, parameter: u32, value: *mut c_void, ini: u32) -> i32;
+}
+#[link(name = "oleacc")]
+extern "system" {
+    fn AccessibleObjectFromPoint(point: Point, object: *mut Handle, child: *mut Variant) -> i32;
+}
+#[link(name = "ole32")]
+extern "system" {
+    fn CoInitializeEx(reserved: *mut c_void, model: u32) -> i32;
+    fn CoUninitialize();
+}
+#[link(name = "oleaut32")]
+extern "system" {
+    fn VariantClear(variant: *mut Variant) -> i32;
+}
+#[repr(C)]
+#[derive(Default)]
+struct Variant {
+    kind: u16,
+    reserved: [u16; 3],
+    value: [usize; 2],
+}
+
+fn class_name(window: Handle) -> String {
+    let mut name = [0u16; 64];
+    let length = unsafe { GetClassNameW(window, name.as_mut_ptr(), name.len() as i32) };
+    String::from_utf16_lossy(&name[..length.max(0) as usize])
+}
+
+/// The desktop window when it has the focus, as after Show desktop.
+pub fn desktop_foreground() -> Option<u64> {
+    let window = unsafe { GetForegroundWindow() };
+    (!window.is_null() && matches!(class_name(window).as_str(), "WorkerW" | "Progman"))
+        .then_some(window as usize as u64)
+}
+
+/// The primary screen without the taskbar.
+pub fn desktop_work_area() -> Option<Bounds> {
+    let mut rect = Rect::default();
+    // SPI_GETWORKAREA
+    if unsafe { SystemParametersInfoW(0x30, 0, &mut rect as *mut Rect as *mut c_void, 0) } == 0 {
+        return None;
+    }
+    Some(Bounds {
+        x: rect.left,
+        y: rect.top,
+        width: rect.right - rect.left,
+        height: rect.bottom - rect.top,
+    })
+}
+
+/// Whether a click at this point lands on empty desktop space: the desktop's
+/// icon list itself, not one of its icons.
+pub fn desktop_point_is_empty(x: i32, y: i32) -> bool {
+    unsafe {
+        let window = WindowFromPoint(Point { x, y });
+        if window.is_null()
+            || class_name(window) != "SysListView32"
+            || class_name(GetParent(window)) != "SHELLDLL_DefView"
+        {
+            return false;
+        }
+        // COINIT_APARTMENTTHREADED; a thread already in another apartment still works.
+        let initialized = CoInitializeEx(ptr::null_mut(), 0x2) >= 0;
+        let mut object: Handle = ptr::null_mut();
+        let mut child = Variant::default();
+        let found = AccessibleObjectFromPoint(Point { x, y }, &mut object, &mut child) >= 0;
+        // VT_I4 with CHILDID_SELF names the list; an icon is a child with its own id.
+        let empty = found && child.kind == 3 && child.value[0] as u32 == 0;
+        VariantClear(&mut child);
+        if !object.is_null() {
+            // IUnknown::Release, the third entry of the object's vtable.
+            let table = *(object as *const *const unsafe extern "system" fn(Handle) -> u32);
+            (*table.add(2))(object);
+        }
+        if initialized {
+            CoUninitialize();
+        }
+        empty
+    }
+}
+
 pub fn window_bounds(id: u64) -> Option<Bounds> {
     let mut rect = Rect::default();
     let mut point = Point::default();

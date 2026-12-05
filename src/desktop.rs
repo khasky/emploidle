@@ -358,6 +358,43 @@ pub fn window_bounds(id: u64) -> Option<Bounds> {
     native::window_bounds(id)
 }
 
+/// Showing the desktop and clicking its empty space is implemented on Windows only.
+pub const DESKTOP_VISITS: bool = cfg!(target_os = "windows");
+
+pub fn desktop_foreground() -> Option<u64> {
+    #[cfg(target_os = "windows")]
+    {
+        windows::desktop_foreground()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
+    }
+}
+
+pub fn desktop_work_area() -> Option<Bounds> {
+    #[cfg(target_os = "windows")]
+    {
+        windows::desktop_work_area()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
+    }
+}
+
+pub fn desktop_point_is_empty(x: i32, y: i32) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        windows::desktop_point_is_empty(x, y)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (x, y);
+        false
+    }
+}
+
 pub fn start_monitor(on_input: Callback, on_stop: Callback) -> Result<(), String> {
     let mut started = MONITOR_STARTED
         .lock()

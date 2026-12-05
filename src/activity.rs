@@ -10,7 +10,7 @@ use crate::notifier::Notifier;
 use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
 use rand::Rng;
 
-use crate::activity_plan::{self, Action, Plan};
+use crate::activity_plan::{self, Action, Plan, Stop};
 use crate::desktop::{self, Bounds};
 use crate::schedule::{Decision, LocalClock, Schedule, Scheduler};
 use crate::source_context::SourceKind;
@@ -262,6 +262,8 @@ struct Guard<'a> {
     controller: &'a Controller,
     epoch: u64,
     window: u64,
+    /// Works on the shown desktop rather than in `window`.
+    desktop: bool,
 }
 
 impl Guard<'_> {
@@ -278,7 +280,12 @@ impl Guard<'_> {
     fn check(&self) -> StepResult {
         self.check_input()?;
         self.check_pointer()?;
-        if desktop::foreground_window() != Some(self.window) {
+        let focused = if self.desktop {
+            desktop::desktop_foreground().is_some()
+        } else {
+            desktop::foreground_window() == Some(self.window)
+        };
+        if !focused {
             return Err(StepError::Failed(
                 "The window lost focus. Start again when ready.".into(),
             ));
@@ -657,18 +664,74 @@ fn review_browser(
     restored.and(result)
 }
 
+/// Shows the desktop, then moves the pointer over it and now and then clicks
+/// empty space, never an icon.
+fn visit_desktop(
+    e: &mut Enigo,
+    guard: &Guard<'_>,
+    rng: &mut impl Rng,
+    app: &Notifier,
+) -> StepResult {
+    guard
+        .controller
+        .report(app, "Desktop: moving the pointer and clicking empty space");
+    if desktop::desktop_foreground().is_none() {
+        guard.check_input()?;
+        guard.check_pointer()?;
+        #[cfg(target_os = "windows")]
+        {
+            let pressed = e
+                .key(Key::Meta, Direction::Press)
+                .and_then(|()| e.key(Key::D, Direction::Click));
+            e.key(Key::Meta, Direction::Release)
+                .and(pressed)
+                .map_err(|error| StepError::Failed(error.to_string()))?;
+        }
+        let deadline = Instant::now() + Duration::from_millis(1500);
+        while desktop::desktop_foreground().is_none() {
+            guard.check_input()?;
+            if Instant::now() >= deadline {
+                return Err(StepError::Failed("The desktop could not be shown.".into()));
+            }
+            thread::sleep(Duration::from_millis(30));
+        }
+    }
+    let area = desktop::desktop_work_area()
+        .filter(|area| area.width > 200 && area.height > 200)
+        .ok_or_else(|| StepError::Failed("The desktop area is unavailable.".into()))?;
+    for _ in 0..rng.random_range(3..=7) {
+        let point = (
+            rng.random_range(area.x + 40..area.x + area.width - 40),
+            rng.random_range(area.y + 40..area.y + area.height - 40),
+        );
+        smooth_point(e, guard, point, rng)?;
+        guard.wait(Duration::from_millis(rng.random_range(300..=1_500)))?;
+        let (x, y) = e
+            .location()
+            .map_err(|error| StepError::Failed(error.to_string()))?;
+        if rng.random_bool(0.35) && desktop::desktop_point_is_empty(x, y) {
+            guard.input(|| e.button(Button::Left, Direction::Click))?;
+            guard.wait(Duration::from_millis(rng.random_range(200..=600)))?;
+        }
+    }
+    guard.wait(Duration::from_millis(rng.random_range(1_000..=4_000)))
+}
+
 pub fn spawn_worker(controller: Arc<Controller>, app: Notifier) {
     thread::spawn(move || {
         let mut rng = rand::rng();
         let mut enigo = None;
         let mut window_rotation = Vec::new();
         let mut tab_rotations: HashMap<u64, Vec<Vec<i32>>> = HashMap::new();
+        // The current stop and when it ends; None until the first one after Start.
+        let mut visit: Option<(Stop, Instant)> = None;
         loop {
             controller.refresh_tray(&app);
             if !controller.running.load(Ordering::SeqCst) {
                 enigo = None;
                 window_rotation.clear();
                 tab_rotations.clear();
+                visit = None;
                 thread::sleep(Duration::from_millis(120));
                 continue;
             }
@@ -719,9 +782,7 @@ pub fn spawn_worker(controller: Arc<Controller>, app: Notifier) {
                             .into_iter()
                             .filter(|tab| SourceKind::allows_reading(&tab.address))
                             .collect::<Vec<_>>();
-                        if !tabs.is_empty() || foreground == Some(source.id) {
-                            targets.push((source, tabs));
-                        }
+                        targets.push((source, tabs));
                     } else if SourceKind::detect(None, &source.application).can_activate()
                         || foreground == Some(source.id)
                     {
@@ -730,18 +791,52 @@ pub fn spawn_worker(controller: Arc<Controller>, app: Notifier) {
                 }
                 let available: Vec<_> = targets.iter().map(|(source, _)| source.id).collect();
                 tab_rotations.retain(|id, _| discovered.contains(id));
-                let Some(source_window) = activity_plan::next_target(
-                    &mut window_rotation,
-                    &available,
-                    foreground.as_ref(),
-                    &mut rng,
-                ) else {
-                    controller.report(
-                        &app,
-                        "Waiting for an available application or readable browser tab...",
-                    );
-                    thread::sleep(Duration::from_millis(500));
-                    return Err(StepError::Interrupted);
+                let finished = visit.is_none_or(|(stop, until)| {
+                    Instant::now() >= until
+                        || matches!(stop, Stop::Window(id) if !available.contains(&id))
+                });
+                if finished {
+                    let next = match visit {
+                        // Start where the user left off: the foreground or topmost window.
+                        None => foreground
+                            .filter(|id| available.contains(id))
+                            .or(available.first().copied())
+                            .map(Stop::Window),
+                        Some((stop, _)) => activity_plan::next_stop(
+                            &mut window_rotation,
+                            &available,
+                            Some(stop),
+                            desktop::DESKTOP_VISITS,
+                            &mut rng,
+                        ),
+                    };
+                    let Some(next) = next else {
+                        controller.report(&app, "Waiting for an available application...");
+                        thread::sleep(Duration::from_millis(500));
+                        return Err(StepError::Interrupted);
+                    };
+                    let source = match next {
+                        Stop::Window(id) => targets.iter().find(|(source, _)| source.id == id),
+                        Stop::Desktop => None,
+                    };
+                    let browser = source
+                        .is_some_and(|(source, _)| SourceKind::is_browser(&source.application));
+                    let length = activity_plan::stop_length(next, browser, &mut rng);
+                    logfile::write(&format!(
+                        "Switching to {} for {} min",
+                        source.map_or("the desktop", |(source, _)| source.application.as_str()),
+                        length.as_secs() / 60
+                    ));
+                    visit = Some((next, Instant::now() + length));
+                }
+                let Some((Stop::Window(source_window), _)) = visit else {
+                    let guard = Guard {
+                        controller: &controller,
+                        epoch,
+                        window: 0,
+                        desktop: true,
+                    };
+                    return visit_desktop(enigo.as_mut().unwrap(), &guard, &mut rng, &app);
                 };
                 let (source, tabs) = targets
                     .into_iter()
@@ -751,6 +846,7 @@ pub fn spawn_worker(controller: Arc<Controller>, app: Notifier) {
                     controller: &controller,
                     epoch,
                     window: source_window,
+                    desktop: false,
                 };
                 guard.check_input()?;
                 if !tabs.is_empty() {
@@ -812,14 +908,18 @@ pub fn spawn_worker(controller: Arc<Controller>, app: Notifier) {
                     guard.check()?;
                     return Ok(());
                 }
-                if SourceKind::detect(None, &source.application).can_activate() {
+                if SourceKind::detect(None, &source.application).can_activate()
+                    || SourceKind::is_browser(&source.application)
+                {
                     guard.focus()?;
                 }
                 let snapshot = desktop::inspect_window(source.id, source.process_id).ok();
                 guard.check()?;
                 guard.wait(Duration::from_millis(400))?;
                 let e = enigo.as_mut().unwrap();
-                if SourceKind::detect(None, &source.application) == SourceKind::Ide {
+                if SourceKind::detect(None, &source.application) == SourceKind::Ide
+                    && rng.random_bool(0.5)
+                {
                     controller.report(&app, "IDE: extensions, project tree and a project file");
                     review_editor_sequence(e, &guard, &source, &mut rng, &app)?;
                     return Ok(());
@@ -860,6 +960,10 @@ pub fn spawn_worker(controller: Arc<Controller>, app: Notifier) {
                 Ok(()) => {}
                 Err(StepError::Interrupted) => {}
                 Err(StepError::Failed(error)) => {
+                    // A stop where actions fail moves on instead of idling until it ends.
+                    if let Some((_, until)) = &mut visit {
+                        *until = Instant::now();
+                    }
                     let message = format!("Skipping unavailable action: {error}");
                     logfile::write(&message);
                     controller.report(&app, &message);
@@ -971,6 +1075,7 @@ mod tests {
             controller: &controller,
             epoch: 0,
             window: 0,
+            desktop: false,
         };
         assert!(guard.check_input().is_ok());
         controller.user_input();
@@ -988,6 +1093,7 @@ mod tests {
             controller: &controller,
             epoch: 0,
             window: 0,
+            desktop: false,
         };
         assert!(matches!(guard.focus(), Err(StepError::Interrupted)));
         let mut issued = false;
@@ -1012,6 +1118,7 @@ mod tests {
             controller: &controller,
             epoch: 0,
             window: 0,
+            desktop: false,
         };
         assert!(matches!(guard.check_input(), Err(StepError::Interrupted)));
         controller.main_visible.store(false, Ordering::SeqCst);

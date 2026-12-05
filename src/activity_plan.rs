@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use rand::Rng;
 
 pub fn next_target<T: Clone + Eq>(
@@ -32,6 +34,49 @@ pub fn next_target<T: Clone + Eq>(
         .clone();
     remaining.retain(|item| *item != target);
     Some(target)
+}
+
+/// Where activity spends its next stretch of time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Stop {
+    Window(u64),
+    Desktop,
+}
+
+const DESKTOP_CHANCE: f64 = 0.25;
+
+/// Picks the next stop after `current`: another window in shuffled rounds, or
+/// now and then the desktop when it is offered. The same window repeats only
+/// when it is the sole choice.
+pub fn next_stop(
+    rotation: &mut Vec<u64>,
+    windows: &[u64],
+    current: Option<Stop>,
+    desktop: bool,
+    rng: &mut impl Rng,
+) -> Option<Stop> {
+    let away_from_desktop = current != Some(Stop::Desktop);
+    if desktop && away_from_desktop && (windows.is_empty() || rng.random_bool(DESKTOP_CHANCE)) {
+        return Some(Stop::Desktop);
+    }
+    let current_window = match current {
+        Some(Stop::Window(id)) => Some(id),
+        _ => None,
+    };
+    next_target(rotation, windows, current_window.as_ref(), rng)
+        .map(Stop::Window)
+        .or(desktop.then_some(Stop::Desktop))
+}
+
+/// How long one stop lasts: 5–10 minutes in a browser, 5–15 in other
+/// windows and 2–5 on the desktop.
+pub fn stop_length(stop: Stop, browser: bool, rng: &mut impl Rng) -> Duration {
+    let minutes = match stop {
+        Stop::Desktop => 2..=5,
+        Stop::Window(_) if browser => 5..=10,
+        Stop::Window(_) => 5..=15,
+    };
+    Duration::from_secs(rng.random_range(minutes.start() * 60..=minutes.end() * 60))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -192,6 +237,52 @@ pub fn pointer_route(
 mod tests {
     use super::*;
     use rand::{rngs::StdRng, SeedableRng};
+
+    #[test]
+    fn stops_alternate_between_windows_and_sometimes_the_desktop() {
+        let mut rng = StdRng::seed_from_u64(7);
+        let mut rotation = Vec::new();
+        let windows = [1, 2];
+        let mut current = Some(Stop::Window(1));
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..200 {
+            let next = next_stop(&mut rotation, &windows, current, true, &mut rng).unwrap();
+            assert_ne!(
+                Some(next),
+                current,
+                "a stop never repeats while others exist"
+            );
+            seen.insert(next);
+            current = Some(next);
+        }
+        assert_eq!(seen.len(), 3, "both windows and the desktop are visited");
+        let only = next_stop(
+            &mut Vec::new(),
+            &[5],
+            Some(Stop::Window(5)),
+            false,
+            &mut rng,
+        );
+        assert_eq!(only, Some(Stop::Window(5)));
+        let after_desktop = next_stop(&mut Vec::new(), &[5], Some(Stop::Desktop), true, &mut rng);
+        assert_eq!(after_desktop, Some(Stop::Window(5)));
+        assert_eq!(
+            next_stop(&mut Vec::new(), &[], None, true, &mut rng),
+            Some(Stop::Desktop)
+        );
+        assert_eq!(next_stop(&mut Vec::new(), &[], None, false, &mut rng), None);
+    }
+
+    #[test]
+    fn stop_lengths_stay_within_their_ranges() {
+        let mut rng = StdRng::seed_from_u64(3);
+        let minutes = |stop, browser, rng: &mut StdRng| stop_length(stop, browser, rng).as_secs();
+        for _ in 0..500 {
+            assert!((300..=600).contains(&minutes(Stop::Window(1), true, &mut rng)));
+            assert!((300..=900).contains(&minutes(Stop::Window(1), false, &mut rng)));
+            assert!((120..=300).contains(&minutes(Stop::Desktop, false, &mut rng)));
+        }
+    }
 
     #[test]
     fn windows_without_scroll_keep_moving_and_switch_within_eighteen_seconds() {

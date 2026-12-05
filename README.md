@@ -24,7 +24,7 @@
 
 Activity that looks like real work, in apps you already use, and never in your way.
 
-- 🔀 **Varied activity** — windows and existing browser tabs rotate without immediate repeats. Browser reading and VS Code reviews run as complete scenarios; other windows get cursor routes through several different areas.
+- 🔀 **Varied activity** — Emploidle starts in the window you left in front, works there for 5–10 minutes in a browser or 5–15 in other apps, then moves to another window. Now and then it shows the desktop for 2–5 minutes instead. Browser tabs rotate, and browser reading and VS Code reviews run as complete scenarios.
 - 🔍 **Automatic window discovery** — open applications become available on their own: no window lists, no permissions to configure, no practice documents.
 - 🧠 **Application-aware actions on Windows** — read existing browser tabs with smooth scrolling and a faster return, briefly select and clear visible text, or review VS Code Extensions, Explorer, folders and project files, restoring the editor's state afterward.
 - ✋ **Steps aside for your input** — physical keyboard or mouse activity interrupts the current action. It resumes after a configurable idle delay (2 minutes by default), and a global shortcut stops it immediately.
@@ -99,6 +99,7 @@ Builds released before updater support need one manual installation of a newer v
 | VS Code and compatible editors on Windows | Review Extensions and Explorer, expand project folders, then visit several unopened text files. Scroll only inside the created editor tabs and close them afterward. Existing tabs, previews, group selections and folder states are preserved. The editor must already be running. |
 | Supported mail inbox and sent-message lists | Scroll the list and return without opening messages or selecting text. Views that can mark messages read merely by activation are skipped. |
 | Other communication views and unrecognized applications | Hover in an already active window; no message opening or typing. |
+| The desktop on Windows | Show the desktop, move the pointer around it and click empty space, never an icon. |
 
 Actions depend on the controls each application exposes; unsupported actions are skipped. If you change a view while Emploidle is working in it, your newer position is kept and activity moves on. Opening a temporary page can still affect the site's viewing history or activity log. Emploidle never types into external documents or forms.
 
