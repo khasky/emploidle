@@ -4,7 +4,7 @@
 
 # Emploidle
 
-A free, open source desktop app that keeps your computer active: it moves the cursor, reads browser tabs and reviews code in the windows you already have open, and steps aside the moment you touch the keyboard or mouse.
+**Emploidle** (*employee* + *idle*) is a free, open source desktop app that keeps your computer active: it moves the cursor, reads browser tabs and reviews code in the windows you already have open, and steps aside the moment you touch the keyboard or mouse.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE) [![Release](https://img.shields.io/github/v/release/khasky/emploidle?color=blue)](https://github.com/khasky/emploidle/releases/latest) [![GitHub issues](https://img.shields.io/github/issues/khasky/emploidle)](https://github.com/khasky/emploidle/issues) [![Downloads](https://img.shields.io/github/downloads/khasky/emploidle/total)](https://github.com/khasky/emploidle/releases) [![Build](https://github.com/khasky/emploidle/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/khasky/emploidle/actions/workflows/build.yml) ![Platforms: Windows, macOS, Linux X11](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20X11-blue) [![Sponsor](https://img.shields.io/badge/sponsor-%E2%9D%A4-ea4aaa.svg?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/khasky) [![Emojery](https://api.emojery.app/badge/github/khasky/emploidle.svg)](https://emojery.app/react?t=github/khasky/emploidle)
 
