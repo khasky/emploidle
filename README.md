@@ -24,7 +24,7 @@
 
 Activity that looks like real work, in apps you already use, and never in your way.
 
-- 🔀 **Varied activity** — Emploidle starts in the window you left in front, then spends most of its time in the browser: 8–15 minutes per stop, switching tabs and scrolling. Between browser stops it works in another app for 4–10 minutes or shows the desktop for 2–4 minutes. Browser tabs rotate, and browser reading and VS Code reviews run as complete scenarios.
+- 🔀 **Varied activity** — Emploidle starts in the window you left in front, then spends most of its time in the browser: 8–15 minutes per stop, switching tabs and scrolling. Between browser stops it works in another app for 4–10 minutes or shows the desktop for 1–2 minutes. Browser tabs rotate, and browser reading and VS Code reviews run as complete scenarios.
 - 🔍 **Automatic window discovery** — open applications become available on their own: no window lists, no permissions to configure, no practice documents.
 - 🧠 **Application-aware actions on Windows** — read existing browser tabs with smooth scrolling and a faster return, briefly select and clear visible text, or review VS Code Extensions, Explorer, folders and project files, restoring the editor's state afterward.
 - ✋ **Steps aside for your input** — physical keyboard or mouse activity interrupts the current action. It resumes after a configurable idle delay (2 minutes by default), and a global shortcut stops it immediately.

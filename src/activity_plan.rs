@@ -93,10 +93,10 @@ pub fn next_stop(
 }
 
 /// How long one stop lasts: 8–15 minutes in a browser, 4–10 in other
-/// windows and 2–4 on the desktop.
+/// windows and 1–2 on the desktop.
 pub fn stop_length(stop: Stop, browser: bool, rng: &mut impl Rng) -> Duration {
     let minutes = match stop {
-        Stop::Desktop => 2..=4,
+        Stop::Desktop => 1..=2,
         Stop::Window(_) if browser => 8..=15,
         Stop::Window(_) => 4..=10,
     };
@@ -345,7 +345,7 @@ mod tests {
         for _ in 0..500 {
             assert!((480..=900).contains(&minutes(Stop::Window(1), true, &mut rng)));
             assert!((240..=600).contains(&minutes(Stop::Window(1), false, &mut rng)));
-            assert!((120..=240).contains(&minutes(Stop::Desktop, false, &mut rng)));
+            assert!((60..=120).contains(&minutes(Stop::Desktop, false, &mut rng)));
         }
     }
 
