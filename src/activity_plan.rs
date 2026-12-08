@@ -214,7 +214,8 @@ pub fn pointer_path(
     (1..=steps)
         .map(|step| {
             let t = step as f64 / steps as f64;
-            let t = t * t * (3.0 - 2.0 * t);
+            // Minimum-jerk profile: the gentle start and settle of a hand-driven move.
+            let t = t * t * t * (10.0 + t * (6.0 * t - 15.0));
             let coordinate = |a: i32, b: f64, c: i32| {
                 ((1.0 - t).powi(2) * a as f64 + 2.0 * (1.0 - t) * t * b + t * t * c as f64).round()
                     as i32

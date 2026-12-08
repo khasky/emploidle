@@ -362,7 +362,8 @@ fn smooth_point(
         .map_err(|error| StepError::Failed(error.to_string()))?;
     let end = (x, y);
     let distance = f64::from(end.0 - start.0).hypot(f64::from(end.1 - start.1));
-    let duration = (120.0 + distance * 0.25).clamp(130.0, 450.0) as u64;
+    let duration =
+        ((350.0 + distance * 0.9) * rng.random_range(0.85..=1.2)).clamp(450.0, 1_800.0) as u64;
     let steps = (duration / 10) as usize;
     let path = activity_plan::pointer_path(start, end, rng.random_range(-0.18..=0.18), steps);
     for point in path {
@@ -446,7 +447,7 @@ fn external_action(
     }
     for point in activity_plan::pointer_route(bounds, &rows, rng) {
         smooth_point(e, guard, point, rng)?;
-        guard.wait(Duration::from_millis(rng.random_range(45..=150)))?;
+        guard.wait(Duration::from_millis(rng.random_range(400..=1_500)))?;
     }
     Ok(())
 }
