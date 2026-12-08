@@ -2,6 +2,15 @@
 
 All notable changes are documented here. The format follows [Conventional Commits](https://www.conventionalcommits.org/) and the version scheme is [Semantic Versioning](https://semver.org/).
 
+## [1.3.2](https://github.com/khasky/emploidle/compare/v1.3.1...v1.3.2) (2026-12-08)
+
+
+### Bug Fixes
+
+* **activity:** move the cursor slower and settle between stops ([7ff36d8](https://github.com/khasky/emploidle/commit/7ff36d83f36770eb2d096f459678f4d1f9c82069))
+* **activity:** shorten desktop stops to 1–2 minutes ([3b467fb](https://github.com/khasky/emploidle/commit/3b467fbbe488939bbc65f07c9a45c23563cf8f84))
+* **browser:** read and switch Chrome tabs again ([418c142](https://github.com/khasky/emploidle/commit/418c142d5f0729e7f373c63dbe1f9f76e0dcd635))
+
 ## [1.3.1](https://github.com/khasky/emploidle/compare/v1.3.0...v1.3.1) (2026-12-05)
 
 
