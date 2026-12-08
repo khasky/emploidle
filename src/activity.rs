@@ -783,11 +783,8 @@ pub fn spawn_worker(controller: Arc<Controller>, app: Notifier) {
                     .filter(|source| discovered.contains(&source.id))
                 {
                     if SourceKind::is_browser(&source.application) {
-                        let tabs = desktop::browser_tabs(source.id, source.process_id)
-                            .unwrap_or_default()
-                            .into_iter()
-                            .filter(|tab| SourceKind::allows_reading(&tab.address))
-                            .collect::<Vec<_>>();
+                        let tabs =
+                            desktop::browser_tabs(source.id, source.process_id).unwrap_or_default();
                         targets.push((source, tabs));
                     } else if SourceKind::detect(None, &source.application).can_activate()
                         || foreground == Some(source.id)
@@ -862,17 +859,29 @@ pub fn spawn_worker(controller: Arc<Controller>, app: Notifier) {
                     desktop: false,
                 };
                 guard.check_input()?;
-                if !tabs.is_empty() {
-                    let selected = tabs.iter().find(|tab| tab.selected).map(|tab| &tab.id);
-                    let ids: Vec<_> = tabs.iter().map(|tab| tab.id.clone()).collect();
+                // A background tab has no known address until it is shown; it is checked after selection.
+                let candidates: Vec<_> = tabs
+                    .iter()
+                    .filter(|tab| {
+                        (tab.address.is_empty() && !tab.selected)
+                            || SourceKind::allows_reading(&tab.address)
+                    })
+                    .collect();
+                if !candidates.is_empty() {
+                    let original = tabs.iter().find(|tab| tab.selected).map(|tab| &tab.id);
+                    let ids: Vec<_> = candidates.iter().map(|tab| tab.id.clone()).collect();
                     let id = activity_plan::next_target(
                         tab_rotations.entry(source.id).or_default(),
                         &ids,
-                        selected,
+                        original,
                         &mut rng,
                     )
                     .unwrap();
-                    let tab = tabs.into_iter().find(|tab| tab.id == id).unwrap();
+                    let mut tab = candidates
+                        .into_iter()
+                        .find(|tab| tab.id == id)
+                        .unwrap()
+                        .clone();
                     controller.report(&app, "Browser: selecting an existing tab");
                     desktop::select_browser_tab(
                         source.id,
@@ -882,6 +891,33 @@ pub fn spawn_worker(controller: Arc<Controller>, app: Notifier) {
                     )
                     .map_err(StepError::Failed)?;
                     guard.focus()?;
+                    if tab.address.is_empty() {
+                        let shown = desktop::browser_tabs(source.id, source.process_id)
+                            .map_err(StepError::Failed)?;
+                        match shown
+                            .iter()
+                            .find(|shown| shown.selected && shown.id == tab.id)
+                        {
+                            Some(shown) if SourceKind::allows_reading(&shown.address) => {
+                                tab = shown.clone();
+                            }
+                            _ => {
+                                // Not a page to read: go back to the tab the user left in front.
+                                if let Some(back) = original
+                                    .and_then(|id| shown.iter().find(|shown| &shown.id == id))
+                                {
+                                    desktop::select_browser_tab(
+                                        source.id,
+                                        source.process_id,
+                                        back.clone(),
+                                        source.id,
+                                    )
+                                    .map_err(StepError::Failed)?;
+                                }
+                                return Ok(());
+                            }
+                        }
+                    }
                     let e = enigo.as_mut().unwrap();
                     if let Some(bounds) = desktop::window_bounds(source.id) {
                         smooth_point(

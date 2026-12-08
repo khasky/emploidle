@@ -24,11 +24,14 @@ public static class EmploidleBrowserWindows {
     }
     $condition = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Document)
-    foreach ($window in [EmploidleBrowserWindows]::Documents([IntPtr]([long]$request.window))) {
+    $documents = foreach ($window in [EmploidleBrowserWindows]::Documents([IntPtr]([long]$request.window))) {
         $element = [System.Windows.Automation.AutomationElement]::FromHandle($window)
-        if ($null -eq $element) { continue }
-        $document = $element.FindFirst([System.Windows.Automation.TreeScope]::Subtree, $condition)
-        if ($null -eq $document) { continue }
+        if ($null -ne $element) { $element.FindFirst([System.Windows.Automation.TreeScope]::Subtree, $condition) }
+    }
+    $documents = @($documents | Where-Object { $null -ne $_ })
+    # Recent Chrome builds often render without a child widget window; the page is still in the window's tree.
+    if ($documents.Count -eq 0) { $documents = @($root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) }
+    foreach ($document in $documents) {
         $value = Pattern $document ([System.Windows.Automation.ValuePattern]::Pattern)
         if ($null -ne $value -and $value.Current.Value.Length -le 4096) {
             @{ element = $document; address = [string]$value.Current.Value; title = [string]$document.Current.Name }
@@ -41,13 +44,19 @@ function ExistingBrowserTabs($root) {
     $documents = @(BrowserDocuments $root)
     foreach ($tab in $controls.tabs) {
         $matches = @($documents | Where-Object {
-            $_.title.Length -gt 0 -and ($tab.Current.Name -eq $_.title -or $tab.Current.Name.StartsWith($_.title + ', ', [StringComparison]::Ordinal))
+            # Chromium appends tab states to the name: ", …" or " - Memory usage - 92 MB", " - Part of group …".
+            $_.title.Length -gt 0 -and ($tab.Current.Name -eq $_.title -or $tab.Current.Name.StartsWith($_.title + ', ', [StringComparison]::Ordinal) -or
+                $tab.Current.Name.StartsWith($_.title + ' - ', [StringComparison]::Ordinal))
         })
-        if ($matches.Count -ne 1) { continue }
         $sameTitle = @($controls.tabs | Where-Object { $_.Current.Name -eq $tab.Current.Name })
         if ($sameTitle.Count -ne 1) { continue }
-        @{ id = @($tab.GetRuntimeId()); document = @($matches[0].element.GetRuntimeId()); address = $matches[0].address;
-            selected = (Pattern $tab ([System.Windows.Automation.SelectionItemPattern]::Pattern)).Current.IsSelected }
+        $selected = (Pattern $tab ([System.Windows.Automation.SelectionItemPattern]::Pattern)).Current.IsSelected
+        # Chromium exposes only the visible tab's document; a background tab is listed without an address.
+        if ($matches.Count -eq 1) {
+            @{ id = @($tab.GetRuntimeId()); document = @($matches[0].element.GetRuntimeId()); address = $matches[0].address; selected = $selected }
+        } elseif (-not $selected) {
+            @{ id = @($tab.GetRuntimeId()); document = @(); address = ''; selected = $false }
+        }
     }
 }
 
